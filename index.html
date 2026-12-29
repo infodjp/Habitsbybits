@@ -1,0 +1,1219 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HabitPulse habit and weigh-in tracker</title>
+  <meta name="claude:search" content="A habit tracker with a calendar and graphs, plus a log for smart scale weigh-ins and body composition. You check off daily habits and follow streaks and trends on a dark green screen.">
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+          colors: {
+            jade: {
+              300: '#6ee7b7',
+              400: '#2dd496',
+              500: '#00a86b',
+              600: '#008756',
+              950: '#031f15',
+            },
+            obsidian: {
+              900: '#0b0f0d',
+              950: '#050706',
+            },
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    body {
+      background-color: #050706;
+      background-image: radial-gradient(circle at 50% 0%, rgba(0, 168, 107, 0.12), transparent 55%);
+    }
+  </style>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-192.png">
+  <meta name="theme-color" content="#04120e">
+  <script src="config.js"></script>
+  <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');</script>
+</head>
+<body class="bg-obsidian-950 text-zinc-100 font-sans min-h-screen flex flex-col selection:bg-jade-500/30 selection:text-jade-300">
+  <!-- App Root -->
+  <div id="app" class="flex-1 flex flex-col"></div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md pointer-events-none"></div>
+
+  <script type="module">
+    (function () {
+      'use strict';
+
+      const CATEGORIES = [
+        'All',
+        'Fitness',
+        'Health',
+        'Recovery',
+        'Mindset',
+        'Work',
+        'Personal',
+      ];
+
+      const CATEGORY_COLORS = {
+        Fitness: 'emerald',
+        Health: 'teal',
+        Recovery: 'sky',
+        Mindset: 'violet',
+        Work: 'amber',
+        Personal: 'rose',
+      };
+
+      function todayIso() {
+        const d = new Date();
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+      }
+
+      function addDaysIso(iso, delta) {
+        const [y, m, d] = iso.split('-').map(Number);
+        const dt = new Date(y, m - 1, d);
+        dt.setDate(dt.getDate() + delta);
+        return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+      }
+
+      function formatShortDate(iso) {
+        const [y, m, d] = iso.split('-').map(Number);
+        const dt = new Date(y, m - 1, d);
+        return dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      }
+
+      function getWeekdayLabel(iso) {
+        const [y, m, d] = iso.split('-').map(Number);
+        const dt = new Date(y, m - 1, d);
+        return dt.toLocaleDateString('en-US', { weekday: 'short' });
+      }
+
+      const INITIAL_HABITS = [
+        {
+          id: 'h-water',
+          name: 'Drink 2.5L Water',
+          category: 'Health',
+          goalText: 'Stay hydrated (helps joints & gout prevention)',
+          reminderTime: '09:00',
+          color: 'teal',
+          createdAt: addDaysIso(todayIso(), -14),
+        },
+        {
+          id: 'h-mobility',
+          name: '10m Knee & Hip Mobility',
+          category: 'Recovery',
+          goalText: 'Quad sets, clamshells, or 90/90 switches',
+          reminderTime: '18:00',
+          color: 'sky',
+          createdAt: addDaysIso(todayIso(), -14),
+        },
+        {
+          id: 'h-strength',
+          name: 'Dumbbell / Pulley Session',
+          category: 'Fitness',
+          goalText: 'Controlled eccentric chest, back & shoulders',
+          reminderTime: '17:00',
+          color: 'emerald',
+          createdAt: addDaysIso(todayIso(), -14),
+        },
+        {
+          id: 'h-weigh',
+          name: 'Morning S400 Weigh-In',
+          category: 'Health',
+          goalText: 'Step on Xiaomi S400 after waking up',
+          reminderTime: '07:00',
+          color: 'teal',
+          createdAt: addDaysIso(todayIso(), -14),
+        },
+        {
+          id: 'h-sleep',
+          name: '7+ Hours Sleep',
+          category: 'Recovery',
+          goalText: 'Consistent bedtime before 11:00 PM',
+          reminderTime: '22:30',
+          color: 'sky',
+          createdAt: addDaysIso(todayIso(), -14),
+        },
+        {
+          id: 'h-walk',
+          name: '6,000+ Daily Steps',
+          category: 'Fitness',
+          goalText: 'Low-impact daily movement',
+          reminderTime: '19:00',
+          color: 'emerald',
+          createdAt: addDaysIso(todayIso(), -14),
+        },
+      ];
+
+      function generateInitialLogs() { return {}; }
+
+      const INITIAL_S400 = [];
+
+      function safeLoad(key, fallback) {
+        try {
+          const raw = window.localStorage.getItem(key);
+          return raw ? JSON.parse(raw) : fallback;
+        } catch {
+          return fallback;
+        }
+      }
+
+      function safeSave(key, value) {
+        try {
+          window.localStorage.setItem(key, JSON.stringify(value));
+        } catch {
+          // ignore quota errors
+        }
+      }
+
+      function escapeHtml(str) {
+        return String(str ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      const state = {
+        habits: INITIAL_HABITS,
+        logs: generateInitialLogs(),
+        s400Entries: INITIAL_S400,
+        activeTab: 'today', // 'today' | 'calendar' | 'graphs' | 's400'
+        selectedDate: todayIso(),
+        selectedCategory: 'All',
+        graphRange: 'weekly', // 'weekly' | 'monthly'
+        s400Metric: 'weight', // 'weight' | 'bodyFat' | 'muscleMass' | 'visceralFat' | 'bmi'
+        calendarMonthOffset: 0,
+        isHabitModalOpen: false,
+        editingHabitId: null,
+        isS400ModalOpen: false,
+        isSyncModalOpen: false,
+        user: null,
+        userId: null,
+        syncStatus: 'connecting', // 'connecting' | 'synced' | 'local'
+        activeProfile: 'primary', // 'primary' | 'partner'
+        notifiedKeys: {},
+        notificationsEnabled: typeof Notification !== 'undefined' && Notification.permission === 'granted',
+      };
+
+      let unsubscribeDoc = null;
+
+      function getUserDocRef(uid, profile) {
+        if (!db || !uid) return null;
+        return doc(db, 'artifacts', appId, 'users', uid, 'habitpulse_data', profile);
+      }
+
+      let store = null, ready = false;
+      function apply(d) {
+        if (Array.isArray(d.habits)) state.habits = d.habits;
+        if (d.logs && typeof d.logs === 'object') state.logs = d.logs;
+        if (Array.isArray(d.s400Entries)) state.s400Entries = d.s400Entries;
+      }
+      let cloudDoc = null, cloudReady = false, setDocFn = null;
+      function apply(d) {
+        if (Array.isArray(d.habits)) state.habits = d.habits;
+        if (d.logs) state.logs = d.logs;
+        if (Array.isArray(d.s400Entries)) state.s400Entries = d.s400Entries;
+      }
+      function gate(text, action) {
+        document.getElementById('gate')?.remove();
+        if (!text) return;
+        const b = document.createElement('button');
+        b.id = 'gate'; b.textContent = text; b.onclick = action || null;
+        b.style.cssText = 'position:fixed;inset:0;z-index:99;background:#04120e;color:#6ee7b7;font-size:18px';
+        document.body.appendChild(b);
+      }
+      async function initAuthAndSync() {
+        const cfg = window.FIREBASE_CONFIG;
+        if (!cfg || !cfg.apiKey) {
+          apply(safeLoad('habitpulse', {})); cloudReady = true; state.syncStatus = 'local'; render(); return;
+        }
+        gate('Loading…');
+        try {
+          const base = 'https://www.gstatic.com/firebasejs/10.12.2/firebase-';
+          const [A, U, F] = await Promise.all(['app', 'auth', 'firestore'].map((n) => import(base + n + '.js')));
+          const app = A.initializeApp(cfg);
+          const auth = U.getAuth(app);
+          const db = F.initializeFirestore(app, { localCache: F.persistentLocalCache() });
+          setDocFn = F.setDoc;
+          let stop = null;
+          U.onAuthStateChanged(auth, (user) => {
+            stop?.(); cloudReady = false; cloudDoc = null;
+            if (!user) return gate('Sign in with Google', () => U.signInWithPopup(auth, new U.GoogleAuthProvider()).catch((e) => showToast(e.code, 'error')));
+            gate('Loading your data…');
+            cloudDoc = F.doc(db, 'users', user.uid);
+            stop = F.onSnapshot(cloudDoc, (snap) => {
+              if (!snap.exists() && snap.metadata.fromCache) return;
+              if (snap.exists()) apply(snap.data());
+              cloudReady = true; state.syncStatus = 'synced'; gate(); render();
+            }, () => gate('This account is not allowed. Tap to sign out.', () => U.signOut(auth)));
+          });
+        } catch (e) { gate('Could not load. Check your internet and tap to retry.', () => location.reload()); }
+      }
+      function persist() {
+        const data = { habits: state.habits, logs: state.logs, s400Entries: state.s400Entries };
+        if (!cloudReady) return;
+        if (!cloudDoc) { safeSave('habitpulse', data); return; }
+        setDocFn(cloudDoc, data).catch(() => showToast('Could not save to the cloud.', 'error'));
+      }
+      function parseCsv(text) {
+        const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim());
+        const sep = lines[0].split(';').length > lines[0].split(',').length ? ';' : ',';
+        const cells = (l) => l.split(sep).map((c) => c.replace(/^"|"$/g, '').trim());
+        const head = cells(lines[0]).map((h) => h.toLowerCase());
+        const col = (yes, no) => head.findIndex((h) => yes.test(h) && !(no && no.test(h)));
+        const c = { date: col(/date|time/), weight: col(/weight/, /free|lean/), bodyFat: col(/fat/, /visceral|free|mass/), muscleMass: col(/muscle/, /skeletal/), visceralFat: col(/visceral/), bmi: col(/bmi/) };
+        if (c.date < 0 || c.weight < 0) throw new Error('columns');
+        return lines.slice(1).map((line) => {
+          const v = cells(line), raw = v[c.date];
+          const iso = raw.match(/^\d{4}[-/]\d{2}[-/]\d{2}/);
+          const d = iso ? null : new Date(/^\d{10,13}$/.test(raw) ? Number(raw) * (raw.length === 10 ? 1000 : 1) : raw);
+          const date = iso ? iso[0].replaceAll('/', '-') : isNaN(d) ? '' : d.toLocaleDateString('en-CA');
+          const num = (k) => Number(v[c[k]]) || 0;
+          const kg = (k) => !head[c[k]] ? 0 : /lb/.test(head[c[k]]) ? +(num(k) * 0.45359237).toFixed(2) : num(k);
+          const weight = kg('weight');
+          const muscleMass = /%|percent/.test(head[c.muscleMass] || '') ? +(weight * num('muscleMass') / 100).toFixed(1) : kg('muscleMass');
+          return { id: 'csv-' + raw, date, weight, bodyFat: num('bodyFat'), muscleMass, visceralFat: num('visceralFat'), bmi: num('bmi'), notes: '' };
+        }).filter((e) => e.date && e.weight);
+      }
+      let toastTimer = null;
+      function showToast(msg, tone = 'success') {
+        const el = document.getElementById('toast-container');
+        if (!el) return;
+        clearTimeout(toastTimer);
+        const accent = tone === 'error' ? 'border-amber-500/50 text-amber-200' : 'border-jade-500/50 text-jade-300';
+        el.innerHTML = `
+          <div class="pointer-events-auto px-4 py-3 rounded-2xl bg-obsidian-900 border ${accent} shadow-2xl flex items-center justify-between gap-3 text-sm font-medium">
+            <span>${escapeHtml(msg)}</span>
+            <button type="button" id="close-toast-btn" class="text-zinc-400 hover:text-white px-1">✕</button>
+          </div>
+        `;
+        document.getElementById('close-toast-btn')?.addEventListener('click', () => {
+          el.innerHTML = '';
+        });
+        toastTimer = setTimeout(() => { el.innerHTML = ''; }, 3000);
+      }
+
+      function isCompleted(dateIso, habitId) {
+        return Boolean(state.logs[dateIso] && state.logs[dateIso][habitId]);
+      }
+
+      function toggleHabitCompletion(dateIso, habitId) {
+        if (!state.logs[dateIso]) state.logs[dateIso] = {};
+        if (state.logs[dateIso][habitId]) {
+          delete state.logs[dateIso][habitId];
+        } else {
+          state.logs[dateIso][habitId] = true;
+        }
+        persist();
+        render();
+      }
+
+      function getHabitStreak(habitId) {
+        let streak = 0;
+        let cursor = todayIso();
+        // If not done today yet, allow streak from yesterday
+        if (!isCompleted(cursor, habitId)) {
+          cursor = addDaysIso(cursor, -1);
+        }
+        while (isCompleted(cursor, habitId)) {
+          streak += 1;
+          cursor = addDaysIso(cursor, -1);
+        }
+        return streak;
+      }
+
+      function getDailyStats(dateIso) {
+        const total = state.habits.length;
+        if (total === 0) return { done: 0, total: 0, pct: 0 };
+        const done = state.habits.filter((h) => isCompleted(dateIso, h.id)).length;
+        return { done, total, pct: Math.round((done / total) * 100) };
+      }
+
+      // Check local reminders every 30 seconds while tab is open
+      // Check local reminders every 30 seconds while tab is open (mirrors to smartwatch)
+      function checkReminders() {
+        const now = new Date();
+        const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        const today = todayIso();
+        const keyBase = `${today}_${hhmm}`;
+
+        state.habits.forEach((h) => {
+          if (h.reminderTime === hhmm && !isCompleted(today, h.id) && !state.notifiedKeys[`${keyBase}_${h.id}`]) {
+            state.notifiedKeys[`${keyBase}_${h.id}`] = true;
+            showToast(`Reminder: ${h.name}`, 'success');
+            if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+              try {
+                new Notification('HabitPulse Reminder', {
+                  body: `${h.name}${h.goalText ? ' — ' + h.goalText : ''}`,
+                  tag: `hp-${h.id}`,
+                });
+              } catch {
+                // ignore
+              }
+            }
+          }
+        });
+      }
+      setInterval(checkReminders, 30000);
+
+      function renderTodayTab() {
+        const stats = getDailyStats(state.selectedDate);
+        const filtered = state.habits.filter((h) =>
+          state.selectedCategory === 'All' ? true : h.category === state.selectedCategory
+        );
+
+        const isToday = state.selectedDate === todayIso();
+
+        return `
+          <section class="space-y-4">
+            <!-- Date Switcher & Daily Progress Ring -->
+            <div class="rounded-2xl bg-obsidian-900 border border-jade-500/20 p-4 flex items-center justify-between gap-4 shadow-lg shadow-black/60">
+              <div class="space-y-1 min-w-0">
+                <div class="flex items-center gap-2">
+                  <button type="button" id="prev-day-btn" class="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-bold">←</button>
+                  <span class="text-sm sm:text-base font-extrabold text-white">
+                    ${isToday ? 'Today' : escapeHtml(formatShortDate(state.selectedDate))}
+                    <span class="text-zinc-400 font-semibold text-xs ml-1">${escapeHtml(getWeekdayLabel(state.selectedDate))}</span>
+                  </span>
+                  <button type="button" id="next-day-btn" class="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-bold">→</button>
+                </div>
+                <p class="text-xs text-zinc-400">
+                  <span class="text-jade-400 font-bold">${stats.done}/${stats.total}</span> habits completed • Unlimited local tracking
+                </p>
+                <div class="w-40 sm:w-52 h-2 rounded-full bg-zinc-900 overflow-hidden mt-1.5">
+                  <div class="h-full bg-gradient-to-r from-jade-600 to-jade-400 transition-all duration-300" style="width:${stats.pct}%"></div>
+                </div>
+              </div>
+              <div class="w-16 h-16 rounded-2xl bg-obsidian-950 border border-jade-500/30 flex flex-col items-center justify-center shrink-0">
+                <span class="text-lg font-black text-jade-400 leading-none">${stats.pct}%</span>
+                <span class="text-[10px] font-bold text-zinc-400 uppercase mt-0.5">Done</span>
+              </div>
+            </div>
+
+            <!-- Category Filter Pills -->
+            <div class="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+              ${CATEGORIES.map((cat) => {
+                const active = state.selectedCategory === cat;
+                return `<button type="button" data-filter-cat="${escapeHtml(cat)}" class="px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition ${
+                  active
+                    ? 'bg-jade-500 text-obsidian-950 shadow-md shadow-jade-500/20'
+                    : 'bg-obsidian-900 text-zinc-300 border border-zinc-800/90 hover:border-jade-500/30'
+                }">${escapeHtml(cat)}</button>`;
+              }).join('')}
+            </div>
+
+            <!-- Habits List -->
+            ${
+              filtered.length === 0
+                ? `<div class="rounded-2xl bg-obsidian-900 border border-zinc-800 p-8 text-center space-y-3">
+                    <p class="text-zinc-300 font-semibold">No habits in this category yet.</p>
+                    <button type="button" id="empty-add-habit-btn" class="px-4 py-2 rounded-xl bg-jade-500 text-obsidian-950 font-bold text-xs">+ Add New Habit</button>
+                   </div>`
+                : `<div class="space-y-2.5">
+                    ${filtered
+                      .map((h) => {
+                        const done = isCompleted(state.selectedDate, h.id);
+                        const streak = getHabitStreak(h.id);
+                        return `
+                          <div class="rounded-2xl bg-obsidian-900 border ${
+                            done ? 'border-jade-500/45 bg-jade-950/35' : 'border-zinc-800/90'
+                          } p-3.5 flex items-center justify-between gap-3 transition">
+                            <button type="button" data-toggle-habit="${escapeHtml(h.id)}" class="flex items-center gap-3 text-left flex-1 min-w-0">
+                              <span class="w-7 h-7 rounded-xl border-2 flex items-center justify-center shrink-0 transition ${
+                                done
+                                  ? 'bg-jade-500 border-jade-500 text-obsidian-950 font-black shadow-sm shadow-jade-500/30'
+                                  : 'border-zinc-700 hover:border-jade-400'
+                              }">${done ? '✓' : ''}</span>
+                              <div class="min-w-0 space-y-0.5">
+                                <p class="text-sm sm:text-base font-bold truncate ${
+                                  done ? 'text-zinc-500 line-through' : 'text-white'
+                                }">${escapeHtml(h.name)}</p>
+                                <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                  <span class="px-2 py-0.5 rounded-md bg-jade-500/15 text-jade-300 border border-jade-500/20 font-semibold">${escapeHtml(h.category)}</span>
+                                  ${streak > 0 ? `<span class="text-amber-300 font-bold">🔥 ${streak}d</span>` : ''}
+                                  ${h.reminderTime ? `<span class="text-zinc-400">⏰ ${escapeHtml(h.reminderTime)}</span>` : ''}
+                                </div>
+                                ${h.goalText ? `<p class="text-xs text-zinc-400 truncate">${escapeHtml(h.goalText)}</p>` : ''}
+                              </div>
+                            </button>
+                            <div class="flex items-center gap-1 shrink-0">
+                              <button type="button" data-edit-habit="${escapeHtml(h.id)}" class="px-2.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-semibold text-zinc-200">Edit</button>
+                              <button type="button" data-delete-habit="${escapeHtml(h.id)}" class="px-2.5 py-2 rounded-xl bg-zinc-900 hover:bg-rose-950/60 border border-zinc-800 text-xs font-semibold text-rose-400">✕</button>
+                            </div>
+                          </div>
+                        `;
+                      })
+                      .join('')}
+                   </div>`
+            }
+
+            <!-- Reminders & Backup Strip -->
+            <div class="rounded-2xl bg-obsidian-900 border border-zinc-800/90 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="space-y-0.5">
+                <h3 class="text-xs font-extrabold uppercase tracking-wider text-jade-400">Cloud Sync, Smartwatch Alerts &amp; Backup</h3>
+                <p class="text-xs text-zinc-400">
+                  ${state.syncStatus === 'synced' ? '● Synced across devices in real time' : '○ Not cloud synced'}
+                </p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <button type="button" id="open-sync-modal-btn" class="px-3 py-2 rounded-xl bg-jade-500/15 hover:bg-jade-500/25 border border-jade-500/30 text-xs font-bold text-jade-300">
+                  Sync &amp; Family
+                </button>
+                <button type="button" id="enable-notif-btn" class="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-bold text-zinc-200">
+                  ${state.notificationsEnabled ? '🔔 Alerts On' : 'Enable Alerts'}
+                </button>
+                <button type="button" id="export-btn" class="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-bold text-jade-300">Export JSON</button>
+                <button type="button" id="import-trigger-btn" class="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-bold text-zinc-200">Import</button>
+                <input id="import-file-input" type="file" accept=".json,.csv" class="hidden" />
+              </div>
+            </div>
+          </section>
+        `;
+      }
+
+      function renderCalendarTab() {
+        const now = new Date();
+        const viewDate = new Date(now.getFullYear(), now.getMonth() + state.calendarMonthOffset, 1);
+        const year = viewDate.getFullYear();
+        const month = viewDate.getMonth();
+        const monthLabel = viewDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+        const firstDayOfWeek = viewDate.getDay();
+        const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+        const cells = [];
+        for (let i = 0; i < firstDayOfWeek; i++) {
+          cells.push(`<div class="h-12 sm:h-14 rounded-xl bg-slate-950/40"></div>`);
+        }
+        for (let day = 1; day <= daysInMonth; day++) {
+          const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+          const st = getDailyStats(iso);
+          const isSelected = iso === state.selectedDate;
+          const isToday = iso === todayIso();
+          let bg = 'bg-slate-900 border-slate-800 text-slate-300';
+          if (st.pct >= 80) bg = 'bg-emerald-500/30 border-emerald-400/60 text-emerald-100';
+          else if (st.pct >= 40) bg = 'bg-teal-500/20 border-teal-400/40 text-teal-100';
+          else if (st.pct > 0) bg = 'bg-amber-500/15 border-amber-400/30 text-amber-200';
+
+          cells.push(`
+            <button type="button" data-pick-date="${iso}" class="h-12 sm:h-14 rounded-xl border ${bg} ${
+              isSelected ? 'ring-2 ring-white' : ''
+            } ${isToday ? 'font-black' : 'font-semibold'} flex flex-col items-center justify-center transition hover:scale-[1.03]">
+              <span class="text-xs sm:text-sm leading-none">${day}</span>
+              <span class="text-[10px] opacity-85 mt-1">${st.done}/${st.total}</span>
+            </button>
+          `);
+        }
+
+        const selStats = getDailyStats(state.selectedDate);
+
+        return `
+          <section class="space-y-4">
+            <div class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-4">
+              <div class="flex items-center justify-between">
+                <button type="button" id="cal-prev-btn" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold">← Prev</button>
+                <h2 class="text-base font-extrabold text-white">${escapeHtml(monthLabel)}</h2>
+                <button type="button" id="cal-next-btn" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold">Next →</button>
+              </div>
+
+              <div class="grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold text-slate-400">
+                <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
+              </div>
+              <div class="grid grid-cols-7 gap-1.5">
+                ${cells.join('')}
+              </div>
+            </div>
+
+            <!-- Selected Day Quick Editor -->
+            <div class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3">
+              <div class="flex items-center justify-between">
+                <h3 class="text-sm font-extrabold text-white">${escapeHtml(formatShortDate(state.selectedDate))} Check-Ins</h3>
+                <span class="text-xs font-bold text-emerald-300">${selStats.done}/${selStats.total} (${selStats.pct}%)</span>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                ${state.habits
+                  .map((h) => {
+                    const done = isCompleted(state.selectedDate, h.id);
+                    return `
+                      <button type="button" data-cal-toggle="${escapeHtml(h.id)}" class="p-2.5 rounded-xl border text-left flex items-center gap-2.5 text-xs font-bold transition ${
+                        done
+                          ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                          : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                      }">
+                        <span>${done ? '✓' : '○'}</span>
+                        <span class="truncate">${escapeHtml(h.name)}</span>
+                      </button>
+                    `;
+                  })
+                  .join('')}
+              </div>
+            </div>
+          </section>
+        `;
+      }
+
+      function renderGraphsTab() {
+        const days = state.graphRange === 'weekly' ? 7 : 30;
+        const today = todayIso();
+        const series = [];
+        for (let i = days - 1; i >= 0; i--) {
+          const iso = addDaysIso(today, -i);
+          const st = getDailyStats(iso);
+          series.push({
+            iso,
+            label: state.graphRange === 'weekly' ? getWeekdayLabel(iso) : formatShortDate(iso).split(' ')[1],
+            pct: st.pct,
+            done: st.done,
+            total: st.total,
+          });
+        }
+
+        const avgPct = series.length
+          ? Math.round(series.reduce((sum, d) => sum + d.pct, 0) / series.length)
+          : 0;
+
+        // Category breakdown over selected range
+        const catCounts = {};
+        CATEGORIES.filter((c) => c !== 'All').forEach((c) => {
+          const catHabits = state.habits.filter((h) => h.category === c);
+          if (catHabits.length === 0) return;
+          let possible = catHabits.length * days;
+          let completed = 0;
+          series.forEach((pt) => {
+            catHabits.forEach((h) => {
+              if (isCompleted(pt.iso, h.id)) completed += 1;
+            });
+          });
+          catCounts[c] = {
+            pct: possible ? Math.round((completed / possible) * 100) : 0,
+            completed,
+            possible,
+          };
+        });
+
+        const chartW = 560;
+        const chartH = 180;
+        const padL = 32;
+        const padB = 26;
+        const usableW = chartW - padL - 10;
+        const usableH = chartH - padB - 14;
+        const barW = Math.max(6, (usableW / series.length) - (days === 7 ? 14 : 3));
+
+        const barsSvg = series
+          .map((pt, idx) => {
+            const x = padL + idx * (usableW / series.length) + ((usableW / series.length) - barW) / 2;
+            const h = (pt.pct / 100) * usableH;
+            const y = 14 + (usableH - h);
+            const showLabel = days === 7 || idx % 5 === 0 || idx === series.length - 1;
+            return `
+              <g>
+                <rect x="${x.toFixed(1)}" y="14" width="${barW.toFixed(1)}" height="${usableH}" rx="4" fill="#1e293b" />
+                <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(0, h).toFixed(1)}" rx="4" fill="#10b981" />
+                ${
+                  showLabel
+                    ? `<text x="${(x + barW / 2).toFixed(1)}" y="${chartH - 6}" text-anchor="middle" fill="#94a3b8" font-size="10" font-weight="600">${escapeHtml(pt.label)}</text>`
+                    : ''
+                }
+              </g>
+            `;
+          })
+          .join('');
+
+        return `
+          <section class="space-y-4">
+            <div class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 class="text-base font-extrabold text-white">Habit Completion Trend</h2>
+                  <p class="text-xs text-slate-400">Average: <span class="text-emerald-300 font-bold">${avgPct}%</span> over last ${days} days</p>
+                </div>
+                <div class="flex items-center gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800">
+                  <button type="button" data-graph-range="weekly" class="px-3 py-1.5 rounded-lg text-xs font-bold ${
+                    state.graphRange === 'weekly' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300'
+                  }">Weekly</button>
+                  <button type="button" data-graph-range="monthly" class="px-3 py-1.5 rounded-lg text-xs font-bold ${
+                    state.graphRange === 'monthly' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300'
+                  }">30 Days</button>
+                </div>
+              </div>
+
+              <div class="w-full overflow-x-auto">
+                <svg viewBox="0 0 ${chartW} ${chartH}" class="w-full min-w-[300px] h-48">
+                  <text x="4" y="20" fill="#64748b" font-size="9">100%</text>
+                  <text x="8" y="88" fill="#64748b" font-size="9">50%</text>
+                  <text x="14" y="154" fill="#64748b" font-size="9">0%</text>
+                  ${barsSvg}
+                </svg>
+              </div>
+            </div>
+
+            <!-- Category Breakdown -->
+            <div class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3">
+              <h3 class="text-sm font-extrabold text-white">Completion by Category (${days}d)</h3>
+              <div class="space-y-2.5">
+                ${Object.entries(catCounts)
+                  .map(
+                    ([cat, info]) => `
+                      <div class="space-y-1">
+                        <div class="flex justify-between text-xs font-bold">
+                          <span class="text-slate-200">${escapeHtml(cat)}</span>
+                          <span class="text-emerald-300">${info.pct}% (${info.completed}/${info.possible})</span>
+                        </div>
+                        <div class="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden">
+                          <div class="h-full bg-emerald-400 rounded-full" style="width:${info.pct}%"></div>
+                        </div>
+                      </div>
+                    `
+                  )
+                  .join('')}
+              </div>
+            </div>
+          </section>
+        `;
+      }
+
+      function renderS400Tab() {
+        const sorted = state.s400Entries.filter((e) => e[state.s400Metric] > 0).sort((a, b) => a.date.localeCompare(b.date));
+        const latest = sorted[sorted.length - 1] || null;
+        const metricMeta = {
+          weight: { label: 'Weight', unit: 'kg', color: '#10b981' },
+          bodyFat: { label: 'Body Fat', unit: '%', color: '#f59e0b' },
+          muscleMass: { label: 'Muscle Mass', unit: 'kg', color: '#38bdf8' },
+          visceralFat: { label: 'Visceral Fat', unit: '', color: '#f43f5e' },
+          bmi: { label: 'BMI', unit: '', color: '#a78bfa' },
+        };
+        const meta = metricMeta[state.s400Metric] || metricMeta.weight;
+
+        // Build simple SVG line chart
+        const vals = sorted.map((e) => Number(e[state.s400Metric] || 0));
+        const minV = vals.length ? Math.min(...vals) : 0;
+        const maxV = vals.length ? Math.max(...vals) : 100;
+        const span = Math.max(0.5, maxV - minV);
+        const w = 540;
+        const h = 160;
+        const padX = 36;
+        const padY = 22;
+        const points = sorted.map((e, i) => {
+          const x = sorted.length === 1 ? w / 2 : padX + (i / (sorted.length - 1)) * (w - padX * 2);
+          const v = Number(e[state.s400Metric] || 0);
+          const y = h - padY - ((v - minV) / span) * (h - padY * 2);
+          return { x, y, v, date: e.date };
+        });
+
+        const polyline = points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+
+        return `
+          <section class="space-y-4">
+            <div class="rounded-2xl bg-gradient-to-r from-teal-950/70 via-slate-900 to-slate-900 border border-teal-500/25 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="space-y-1">
+                <h2 class="text-sm font-extrabold uppercase tracking-wider text-teal-300">Xiaomi Home S400 Body Composition Log</h2>
+                <p class="text-xs text-slate-300">
+                  Mi Home doesn&apos;t allow third-party browser apps to auto-pull Bluetooth data directly. Log your S400 readings here in 10 seconds to graph them beside your habits.
+                </p>
+              </div>
+              <button type="button" id="open-s400-modal-btn" class="px-4 py-2.5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold text-xs shrink-0">+ Log S400 Reading</button>
+            </div>
+
+            ${
+              latest
+                ? `
+              <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3 text-center">
+                  <p class="text-[10px] font-bold uppercase text-slate-400">Weight</p>
+                  <p class="text-lg font-black text-emerald-400">${latest.weight} <span class="text-xs font-semibold">kg</span></p>
+                </div>
+                <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3 text-center">
+                  <p class="text-[10px] font-bold uppercase text-slate-400">Body Fat</p>
+                  <p class="text-lg font-black text-amber-300">${latest.bodyFat}<span class="text-xs font-semibold">%</span></p>
+                </div>
+                <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3 text-center">
+                  <p class="text-[10px] font-bold uppercase text-slate-400">Muscle</p>
+                  <p class="text-lg font-black text-sky-400">${latest.muscleMass} <span class="text-xs font-semibold">kg</span></p>
+                </div>
+                <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3 text-center">
+                  <p class="text-[10px] font-bold uppercase text-slate-400">Visceral</p>
+                  <p class="text-lg font-black text-rose-400">${latest.visceralFat}</p>
+                </div>
+                <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3 text-center col-span-2 sm:col-span-1">
+                  <p class="text-[10px] font-bold uppercase text-slate-400">BMI</p>
+                  <p class="text-lg font-black text-violet-300">${latest.bmi}</p>
+                </div>
+              </div>
+            `
+                : ''
+            }
+
+            <!-- Metric Line Graph -->
+            <div class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h3 class="text-sm font-extrabold text-white">${meta.label} Trend</h3>
+                <div class="flex flex-wrap gap-1">
+                  ${Object.entries(metricMeta)
+                    .map(
+                      ([k, m]) => `
+                        <button type="button" data-s400-metric="${k}" class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                          state.s400Metric === k ? 'bg-slate-200 text-slate-950' : 'bg-slate-950 text-slate-400 border border-slate-800'
+                        }">${m.label}</button>
+                      `
+                    )
+                    .join('')}
+                </div>
+              </div>
+
+              ${
+                sorted.length === 0
+                  ? `<p class="text-xs text-slate-400 py-8 text-center">No S400 readings yet. Tap "+ Log S400 Reading" to add your first entry.</p>`
+                  : `
+                <svg viewBox="0 0 ${w} ${h}" class="w-full h-44">
+                  <polyline fill="none" stroke="${meta.color}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" points="${polyline}" />
+                  ${points
+                    .map(
+                      (p) => `
+                        <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4.5" fill="${meta.color}" stroke="#0f172a" stroke-width="2" />
+                        <text x="${p.x.toFixed(1)}" y="${(p.y - 9).toFixed(1)}" text-anchor="middle" fill="#e2e8f0" font-size="10" font-weight="700">${p.v}${meta.unit}</text>
+                        <text x="${p.x.toFixed(1)}" y="${h - 4}" text-anchor="middle" fill="#94a3b8" font-size="9">${escapeHtml(formatShortDate(p.date))}</text>
+                      `
+                    )
+                    .join('')}
+                </svg>
+              `
+              }
+            </div>
+
+            <!-- Entries History -->
+            <div class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-2.5">
+              <h3 class="text-sm font-extrabold text-white">Recent S400 Entries</h3>
+              ${[...sorted]
+                .reverse()
+                .map(
+                  (e) => `
+                  <div class="rounded-xl bg-slate-950 border border-slate-800 p-3 flex items-center justify-between gap-2 text-xs">
+                    <div class="space-y-0.5">
+                      <p class="font-bold text-white">${escapeHtml(formatShortDate(e.date))} • <span class="text-emerald-400">${e.weight} kg</span> • <span class="text-amber-300">${e.bodyFat}% BF</span> • <span class="text-sky-400">${e.muscleMass} kg Muscle</span></p>
+                      <p class="text-slate-400">Visceral: ${e.visceralFat} • BMI: ${e.bmi}${e.notes ? ' • ' + escapeHtml(e.notes) : ''}</p>
+                    </div>
+                    <button type="button" data-del-s400="${escapeHtml(e.id)}" class="p-2 rounded-lg bg-slate-900 hover:bg-rose-950/60 text-rose-400 font-bold">✕</button>
+                  </div>
+                `
+                )
+                .join('')}
+            </div>
+          </section>
+        `;
+      }
+
+      function renderHabitModal() {
+        if (!state.isHabitModalOpen) return '';
+        const existing = state.editingHabitId
+          ? state.habits.find((h) => h.id === state.editingHabitId)
+          : null;
+
+        return `
+          <div role="dialog" aria-modal="true" class="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div class="w-full max-w-md bg-slate-900 border border-slate-800 sm:rounded-3xl rounded-t-3xl shadow-2xl overflow-hidden">
+              <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+                <h2 class="text-base font-extrabold text-white">${existing ? 'Edit Habit' : 'Add New Habit'}</h2>
+                <button type="button" id="close-habit-modal-btn" class="p-2 rounded-xl bg-slate-800 text-slate-300">✕</button>
+              </div>
+              <form id="habit-form" class="p-5 space-y-4">
+                <div class="space-y-1">
+                  <label class="block text-xs font-bold text-slate-300">Habit Name *</label>
+                  <input id="habit-name-input" type="text" required value="${escapeHtml(existing?.name || '')}" placeholder="e.g., 15m Mobility Flow" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white" />
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                  <div class="space-y-1">
+                    <label class="block text-xs font-bold text-slate-300">Category</label>
+                    <select id="habit-cat-input" class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white">
+                      ${CATEGORIES.filter((c) => c !== 'All')
+                        .map(
+                          (c) =>
+                            `<option value="${c}" ${
+                              (existing?.category || 'Health') === c ? 'selected' : ''
+                            }>${c}</option>`
+                        )
+                        .join('')}
+                    </select>
+                  </div>
+                  <div class="space-y-1">
+                    <label class="block text-xs font-bold text-slate-300">Reminder Time</label>
+                    <input id="habit-time-input" type="time" value="${escapeHtml(existing?.reminderTime || '')}" class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white" />
+                  </div>
+                </div>
+                <div class="space-y-1">
+                  <label class="block text-xs font-bold text-slate-300">Goal / Notes</label>
+                  <input id="habit-goal-input" type="text" value="${escapeHtml(existing?.goalText || '')}" placeholder="e.g., Slow tempo, pain-free range" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white" />
+                </div>
+                <div class="flex justify-end gap-2 pt-2 border-t border-slate-800">
+                  <button type="button" id="cancel-habit-modal-btn" class="px-4 py-2.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">Cancel</button>
+                  <button type="submit" class="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-xs font-extrabold text-slate-950">Save Habit</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderS400Modal() {
+        if (!state.isS400ModalOpen) return '';
+        return `
+          <div role="dialog" aria-modal="true" class="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div class="w-full max-w-md bg-slate-900 border border-slate-800 sm:rounded-3xl rounded-t-3xl shadow-2xl overflow-hidden">
+              <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+                <h2 class="text-base font-extrabold text-white">Log Xiaomi S400 Reading</h2>
+                <button type="button" id="close-s400-modal-btn" class="p-2 rounded-xl bg-slate-800 text-slate-300">✕</button>
+              </div>
+              <form id="s400-form" class="p-5 grid grid-cols-2 gap-3 text-xs text-slate-300 max-h-[70vh] overflow-y-auto">
+                <label class="block">Date<input id="s400-date" type="date" value="${todayIso()}" class="w-full mt-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"></label><label class="block">Weight (kg)<input id="s400-weight" type="number" step="0.1" min="0" inputmode="decimal" required class="w-full mt-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"></label><label class="block">Body fat (%)<input id="s400-fat" type="number" step="0.1" min="0" inputmode="decimal" required class="w-full mt-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"></label><label class="block">Muscle (kg)<input id="s400-muscle" type="number" step="0.1" min="0" inputmode="decimal" required class="w-full mt-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"></label><label class="block">Visceral fat<input id="s400-visceral" type="number" step="0.1" min="0" inputmode="decimal" required class="w-full mt-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"></label><label class="block">BMI<input id="s400-bmi" type="number" step="0.1" min="0" inputmode="decimal" required class="w-full mt-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"></label>
+                <label class="block col-span-2">Notes<input id="s400-note" type="text" class="w-full mt-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"></label>
+                <button type="button" id="cancel-s400-modal-btn" class="py-2.5 rounded-xl bg-slate-800 font-bold">Cancel</button>
+                <button type="submit" class="py-2.5 rounded-xl bg-teal-500 text-slate-950 font-bold">Save weigh-in</button>
+              </form>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderSyncModal() {
+        if (!state.isSyncModalOpen) return '';
+        const uidDisplay = state.userId || 'Not signed in yet';
+        return `
+          <div role="dialog" aria-modal="true" class="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div class="w-full max-w-md bg-obsidian-900 border border-jade-500/30 sm:rounded-3xl rounded-t-3xl shadow-2xl overflow-hidden">
+              <div class="px-5 py-4 border-b border-zinc-800 flex items-center justify-between">
+                <h2 class="text-base font-extrabold text-white">Sync</h2>
+                <button type="button" id="close-sync-modal-btn" class="p-2 rounded-xl bg-zinc-800 text-zinc-300">✕</button>
+              </div>
+              <div class="p-5 space-y-4 text-xs sm:text-sm">
+                <p class="text-[11px] text-zinc-400">Each Google account has its own private data. Import takes a backup file or a MiScale Sync CSV.</p>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function render() {
+        const root = document.getElementById('app');
+        if (!root) return;
+
+        root.innerHTML = `
+          <header class="sticky top-0 z-30 bg-obsidian-950/90 backdrop-blur-md border-b border-jade-500/15">
+            <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <h1 class="text-base sm:text-lg font-extrabold tracking-tight text-white truncate">HabitPulse • <span class="text-jade-400">Jade Edition</span></h1>
+                <p class="text-xs text-zinc-400 truncate">${state.syncStatus === 'synced' ? 'Cloud Synced' : 'Local Mode'}</p>
+              </div>
+              <button type="button" id="header-add-habit-btn" class="px-3.5 py-2.5 rounded-xl bg-jade-500 hover:bg-jade-400 text-obsidian-950 font-extrabold text-xs sm:text-sm shrink-0 shadow-md shadow-jade-500/20">
+                + Habit
+              </button>
+            </div>
+            <nav class="max-w-3xl mx-auto px-3 pb-2.5 grid grid-cols-4 gap-1.5">
+              ${[
+                ['today', 'Today'],
+                ['calendar', 'Calendar'],
+                ['graphs', 'Graphs'],
+                ['s400', 'S400 Data'],
+              ]
+                .map(
+                  ([key, label]) => `
+                    <button type="button" data-nav="${key}" class="py-2 rounded-xl text-xs font-bold transition ${
+                      state.activeTab === key
+                        ? 'bg-jade-950 text-jade-300 ring-1 ring-jade-500/50'
+                        : 'bg-obsidian-900/80 text-zinc-400 hover:text-zinc-200'
+                    }">${label}</button>
+                  `
+                )
+                .join('')}
+            </nav>
+          </header>
+
+          <main class="flex-1 max-w-3xl w-full mx-auto px-4 py-5 pb-16">
+            ${state.activeTab === 'today' ? renderTodayTab() : ''}
+            ${state.activeTab === 'calendar' ? renderCalendarTab() : ''}
+            ${state.activeTab === 'graphs' ? renderGraphsTab() : ''}
+            ${state.activeTab === 's400' ? renderS400Tab() : ''}
+          </main>
+
+          ${renderHabitModal()}
+          ${renderS400Modal()}
+          ${renderSyncModal()}
+        `;
+
+        bindEvents();
+      }
+
+      function bindEvents() {
+        document.querySelectorAll('[data-nav]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.activeTab = btn.getAttribute('data-nav');
+            render();
+          });
+        });
+
+        document.getElementById('header-add-habit-btn')?.addEventListener('click', () => {
+          state.editingHabitId = null;
+          state.isHabitModalOpen = true;
+          render();
+        });
+        document.getElementById('empty-add-habit-btn')?.addEventListener('click', () => {
+          state.editingHabitId = null;
+          state.isHabitModalOpen = true;
+          render();
+        });
+
+        document.getElementById('prev-day-btn')?.addEventListener('click', () => {
+          state.selectedDate = addDaysIso(state.selectedDate, -1);
+          render();
+        });
+        document.getElementById('next-day-btn')?.addEventListener('click', () => {
+          state.selectedDate = addDaysIso(state.selectedDate, 1);
+          render();
+        });
+
+        document.querySelectorAll('[data-filter-cat]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.selectedCategory = btn.getAttribute('data-filter-cat');
+            render();
+          });
+        });
+
+        document.querySelectorAll('[data-toggle-habit]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            toggleHabitCompletion(state.selectedDate, btn.getAttribute('data-toggle-habit'));
+          });
+        });
+
+        document.querySelectorAll('[data-edit-habit]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.editingHabitId = btn.getAttribute('data-edit-habit');
+            state.isHabitModalOpen = true;
+            render();
+          });
+        });
+
+        document.querySelectorAll('[data-delete-habit]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const id = btn.getAttribute('data-delete-habit');
+            const target = state.habits.find((h) => h.id === id);
+            state.habits = state.habits.filter((h) => h.id !== id);
+            persist();
+            showToast(`Deleted "${target?.name || 'Habit'}".`);
+            render();
+          });
+        });
+
+        // Calendar events
+        document.getElementById('cal-prev-btn')?.addEventListener('click', () => {
+          state.calendarMonthOffset -= 1;
+          render();
+        });
+        document.getElementById('cal-next-btn')?.addEventListener('click', () => {
+          state.calendarMonthOffset += 1;
+          render();
+        });
+        document.querySelectorAll('[data-pick-date]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.selectedDate = btn.getAttribute('data-pick-date');
+            render();
+          });
+        });
+        document.querySelectorAll('[data-cal-toggle]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            toggleHabitCompletion(state.selectedDate, btn.getAttribute('data-cal-toggle'));
+          });
+        });
+
+        // Graph range
+        document.querySelectorAll('[data-graph-range]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.graphRange = btn.getAttribute('data-graph-range');
+            render();
+          });
+        });
+
+        // S400 events
+        document.getElementById('open-s400-modal-btn')?.addEventListener('click', () => {
+          state.isS400ModalOpen = true;
+          render();
+        });
+        document.getElementById('close-s400-modal-btn')?.addEventListener('click', () => {
+          state.isS400ModalOpen = false;
+          render();
+        });
+        document.getElementById('cancel-s400-modal-btn')?.addEventListener('click', () => {
+          state.isS400ModalOpen = false;
+          render();
+        });
+        document.querySelectorAll('[data-s400-metric]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.s400Metric = btn.getAttribute('data-s400-metric');
+            render();
+          });
+        });
+        document.querySelectorAll('[data-del-s400]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const id = btn.getAttribute('data-del-s400');
+            state.s400Entries = state.s400Entries.filter((e) => e.id !== id);
+            persist();
+            showToast('Removed S400 entry.');
+            render();
+          });
+        });
+
+        document.getElementById('s400-form')?.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const entry = {
+            id: `s400-${Date.now()}`,
+            date: document.getElementById('s400-date').value || todayIso(),
+            weight: Number(document.getElementById('s400-weight').value) || 0,
+            bodyFat: Number(document.getElementById('s400-fat').value) || 0,
+            muscleMass: Number(document.getElementById('s400-muscle').value) || 0,
+            visceralFat: Number(document.getElementById('s400-visceral').value) || 0,
+            bmi: Number(document.getElementById('s400-bmi').value) || 0,
+            notes: document.getElementById('s400-note').value.trim(),
+          };
+          state.s400Entries.push(entry);
+          state.isS400ModalOpen = false;
+          persist();
+          showToast('Saved Xiaomi S400 reading!');
+          render();
+        });
+
+        // Habit modal
+        document.getElementById('close-habit-modal-btn')?.addEventListener('click', () => {
+          state.isHabitModalOpen = false;
+          render();
+        });
+        document.getElementById('cancel-habit-modal-btn')?.addEventListener('click', () => {
+          state.isHabitModalOpen = false;
+          render();
+        });
+        document.getElementById('habit-form')?.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const name = document.getElementById('habit-name-input').value.trim();
+          const category = document.getElementById('habit-cat-input').value;
+          const reminderTime = document.getElementById('habit-time-input').value;
+          const goalText = document.getElementById('habit-goal-input').value.trim();
+          if (!name) return;
+
+          if (state.editingHabitId) {
+            state.habits = state.habits.map((h) =>
+              h.id === state.editingHabitId
+                ? { ...h, name, category, reminderTime, goalText, color: CATEGORY_COLORS[category] || h.color }
+                : h
+            );
+          } else {
+            state.habits.push({ id: `h-${Date.now()}`, name, category, reminderTime, goalText, color: CATEGORY_COLORS[category] || 'emerald', createdAt: todayIso() });
+          }
+          state.isHabitModalOpen = false;
+          state.editingHabitId = null;
+          persist();
+          showToast('Habit saved.');
+          render();
+        });
+
+        // Sync & Family Modal
+        document.getElementById('open-sync-modal-btn')?.addEventListener('click', () => {
+          state.isSyncModalOpen = true;
+          render();
+        });
+        document.getElementById('close-sync-modal-btn')?.addEventListener('click', () => {
+          state.isSyncModalOpen = false;
+          render();
+        });
+        document.querySelectorAll('[data-switch-profile]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const prof = btn.getAttribute('data-switch-profile');
+            if (prof && prof !== state.activeProfile) {
+              state.activeProfile = prof;
+              state.isSyncModalOpen = false;
+              subscribeToActiveProfile();
+              showToast(`Switched to ${prof === 'partner' ? 'Wife / Partner' : 'My'} profile.`);
+              render();
+            }
+          });
+        });
+
+        // Notifications
+        document.getElementById('enable-notif-btn')?.addEventListener('click', () => {
+          if (typeof Notification === 'undefined') {
+            showToast('Browser notifications are not supported on this device.', 'error');
+            return;
+          }
+          Notification.requestPermission().then((perm) => {
+            state.notificationsEnabled = perm === 'granted';
+            showToast(perm === 'granted' ? 'Reminder alerts enabled!' : 'Permission denied.', perm === 'granted' ? 'success' : 'error');
+            render();
+          });
+        });
+
+        // Export / Import
+        document.getElementById('export-btn')?.addEventListener('click', () => {
+          const payload = {
+            app: 'habitpulse-local',
+            exportedAt: new Date().toISOString(),
+            habits: state.habits,
+            logs: state.logs,
+            s400Entries: state.s400Entries,
+          };
+          const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = `habitpulse-backup-${todayIso()}.json`;
+          a.click();
+        });
+
+        document.getElementById('import-trigger-btn')?.addEventListener('click', () => {
+          document.getElementById('import-file-input')?.click();
+        });
+        document.getElementById('import-file-input')?.addEventListener('change', (e) => {
+          const file = e.target.files?.[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = (ev) => {
+            try {
+              if (!cloudReady) return;
+              let data;
+              if (file.name.toLowerCase().endsWith('.csv')) {
+                const rows = parseCsv(ev.target.result);
+                if (!rows.length) throw new Error('empty');
+                const ids = new Set(rows.map((r) => r.id));
+                data = { s400Entries: [...state.s400Entries.filter((x) => !ids.has(x.id)), ...rows] };
+              } else data = JSON.parse(ev.target.result);
+              if (Array.isArray(data.habits)) state.habits = data.habits;
+              if (data.logs && typeof data.logs === 'object') state.logs = data.logs;
+              if (Array.isArray(data.s400Entries)) state.s400Entries = data.s400Entries;
+              persist();
+              showToast('Backup imported successfully!');
+              render();
+            } catch {
+              showToast('Could not read that file.', 'error');
+            }
+          };
+          reader.readAsText(file);
+        });
+      }
+
+      render();
+      initAuthAndSync();
+    })();
+  </script>
+</body>
+</html>
